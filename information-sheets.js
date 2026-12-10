@@ -128,6 +128,13 @@ async function openInformationSheet(group, type) {
     if (activeInformationSheet !== sheet) return;
     if (error) throw error;
 
+    if (type === 'job') {
+      const roster = await sb.from('crew_roster').select('name').order('name');
+      if (activeInformationSheet !== sheet) return;
+      if (roster.error) throw roster.error;
+      sheet.crewNames = roster.data.map(person => person.name);
+    }
+
     const values = data?.form_data || informationSheetDefaults(group);
     sheet.revision = data?.revision ?? null;
     $('informationSheetFields').innerHTML = informationSheetSections[type].map(([title, fields]) =>
@@ -136,6 +143,7 @@ async function openInformationSheet(group, type) {
       '</div>' + (title === 'Estimated boxes'
         ? '<p>Total boxes <output id="informationBoxTotal"></output></p>' : '') +
       '</fieldset>').join('');
+    if (type === 'job') renderCrewHours(sheet, values.crewHours || []);
     updateEstimatedBoxTotal();
     form.hidden = false;
     status.textContent = '';
@@ -154,6 +162,11 @@ async function saveInformationSheet(event) {
   if (!sheet || button.disabled || !sb || !employeeRole) return;
 
   const formData = Object.fromEntries(new FormData(form));
+  if (sheet.type === 'job') {
+    formData.crewHours = [...$('crewHourRows').children].map(row =>
+      Object.fromEntries([...row.querySelectorAll('[data-crew-field]')].map(input =>
+        [input.dataset.crewField, input.value.trim()])));
+  }
   const revision = (sheet.revision ?? 0) + 1;
   button.disabled = true;
   status.textContent = 'Saving…';
@@ -161,6 +174,9 @@ async function saveInformationSheet(event) {
   try {
     const table = sb.from('job_information_sheets');
     const values = { form_data: formData, revision };
+    if (new TextEncoder().encode(JSON.stringify(formData)).length > 30000) {
+      throw new Error('This sheet has reached its storage limit. Shorten the work descriptions and try again.');
+    }
     const write = sheet.revision === null
       ? table.insert({ ...values, job_key: sheet.key, sheet_type: sheet.type })
       : table.update(values).eq('job_key', sheet.key).eq('sheet_type', sheet.type)
@@ -181,3 +197,99 @@ async function saveInformationSheet(event) {
 
 document.getElementById('informationSheetForm').addEventListener('submit', saveInformationSheet);
 document.getElementById('informationSheetForm').addEventListener('input', updateEstimatedBoxTotal);
+
+function renderCrewHours(sheet, entries) {
+  $('informationSheetFields').insertAdjacentHTML('beforeend', `
+    <fieldset>
+      <legend>Crew hours</legend>
+      <div id="crewHourRows"></div>
+      <div class="toolbar noprint">
+        <button class="btn alt" id="addCrewHours" type="button">Add Hours</button>
+      </div>
+      <details class="noprint">
+        <summary>Add someone to the crew list</summary>
+        <div class="field">
+          <label for="newCrewName">Employee or temp worker name</label>
+          <input id="newCrewName" maxlength="100">
+        </div>
+        <button class="btn alt" id="addCrewMember" type="button">Add to Crew List</button>
+        <p id="crewRosterStatus" role="status"></p>
+      </details>
+      <p>Total crew hours <output id="crewHoursTotal"></output></p>
+    </fieldset>`);
+  entries.forEach(entry => appendCrewHours(sheet, entry));
+  $('addCrewHours').addEventListener('click', () => appendCrewHours(sheet));
+  $('addCrewMember').addEventListener('click', () => addCrewMember(sheet));
+  $('crewHourRows').addEventListener('input', updateCrewHoursTotal);
+  updateCrewHoursTotal();
+}
+
+function crewOptions(names, selected) {
+  const options = [...new Set([...names, selected].filter(Boolean))];
+  return '<option value="">Select a person…</option>' + options.map(name =>
+    '<option value="' + esc(name) + '"' + (name === selected ? ' selected' : '') +
+    '>' + esc(name) + '</option>').join('');
+}
+
+function appendCrewHours(sheet, entry = {}) {
+  const row = document.createElement('fieldset');
+  row.innerHTML = `
+    <legend>Time entry</legend>
+    <div class="information-grid">
+      <label class="field">Crew member
+        <select data-crew-field="person" required>${crewOptions(sheet.crewNames, entry.person)}</select>
+      </label>
+      <label class="field">Work date
+        <input data-crew-field="date" type="date" required value="${esc(entry.date || $('information-date').value)}">
+      </label>
+      <label class="field">Hours
+        <input data-crew-field="hours" type="number" required min="0.01" max="24" step="0.01" value="${esc(entry.hours)}">
+      </label>
+      <label class="field">Work performed
+        <input data-crew-field="work" maxlength="300" value="${esc(entry.work)}">
+      </label>
+    </div>
+    <button class="btn alt noprint" type="button">Remove Entry</button>`;
+  row.querySelector('button').addEventListener('click', () => {
+    row.remove();
+    updateCrewHoursTotal();
+  });
+  $('crewHourRows').append(row);
+}
+
+function updateCrewHoursTotal() {
+  const cents = [...$('crewHourRows').querySelectorAll('[data-crew-field="hours"]')]
+    .reduce((sum, input) => sum + Math.round((input.valueAsNumber || 0) * 100), 0);
+  $('crewHoursTotal').textContent = (cents / 100).toLocaleString();
+}
+
+async function addCrewMember(sheet) {
+  const input = $('newCrewName');
+  const status = $('crewRosterStatus');
+  const button = $('addCrewMember');
+  const name = input.value.trim().replace(/\s+/g, ' ');
+  if (!name) {
+    status.textContent = 'Enter a name.';
+    input.focus();
+    return;
+  }
+
+  button.disabled = true;
+  try {
+    const { error } = await sb.from('crew_roster').insert({ name });
+    if (error && error.code !== '23505') throw error;
+    const roster = await sb.from('crew_roster').select('name').order('name');
+    if (roster.error) throw roster.error;
+    if (activeInformationSheet !== sheet) return;
+    sheet.crewNames = roster.data.map(person => person.name);
+    $('crewHourRows').querySelectorAll('select').forEach(select => {
+      select.innerHTML = crewOptions(sheet.crewNames, select.value);
+    });
+    input.value = '';
+    status.textContent = error ? 'That person is already in the crew list.' : 'Added to the crew list.';
+  } catch (error) {
+    status.textContent = 'Unable to add this person. ' + error.message;
+  } finally {
+    button.disabled = false;
+  }
+}
