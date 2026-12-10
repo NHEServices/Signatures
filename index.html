@@ -25,7 +25,7 @@
   <button type="button" class="btn alt noprint" onclick="show('jobs')">Back to Customer Jobs</button>
 </section>
 <div class="footer noprint">NHE Services · Forms & Signatures · Confirm successful cloud storage and email delivery for each signed document.</div></div></main><script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script><script src="https://cdn.jsdelivr.net/npm/html2pdf.js@0.10.1/dist/html2pdf.bundle.min.js"></script><script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script><script>
-const fields=['customer','jobNo','address','city','insurer','claim','loss','tech','formType'];let current={},signatures={},currentId=null,completed=null;const key='nhe-signatures-prototype-v1';const $=id=>document.getElementById(id);const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));const val=k=>esc(current[k]||'—');const date=()=>new Date().toLocaleString();const records=()=>{try{return JSON.parse(localStorage.getItem(key)||'[]')}catch{return []}};const store=r=>localStorage.setItem(key,JSON.stringify(r));function show(s){['home','editor','remoteOptions','review','jobs','done','authorizedSignature','informationSheet'].forEach(id=>$(id).classList.toggle('hidden',id!==s));if(s==='jobs'){renderJobs();void renderCloudJobs();void renderCloudDocuments();void renderSignatureRequests();void renderCustomerJobs();}window.scrollTo(0,0)}function newJob(){cloudJobId=null;currentId=null;completed=null;latestUploadedDocumentId=null;signatures={};fields.forEach(k=>$(k).value=k==='formType'?'auth':'');$('editorTitle').textContent='Create New Job';show('editor')}function collect(){fields.forEach(k=>current[k]=$(k).value.trim());return current}function openRemoteOptions(){collect();if(!current.customer||!current.address){alert('Enter a customer name and property address first.');return;}$('remoteCustomerSummary').textContent=current.customer+' · '+(current.formType==='completion'?'Job Completion Form':'Work Authorization and Assignment of Claim');$('remoteEmailStatus').textContent='';show('remoteOptions')}async function sendRemoteSignatureRequest(){
+const fields=['customer','jobNo','address','city','insurer','claim','loss','tech','formType'];let current={},signatures={},currentId=null,completed=null;const key='nhe-signatures-prototype-v1';const $=id=>document.getElementById(id);const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));const val=k=>esc(current[k]||'—');const date=()=>new Date().toLocaleString();const records=()=>{try{return JSON.parse(localStorage.getItem(key)||'[]')}catch{return []}};const store=r=>localStorage.setItem(key,JSON.stringify(r));function show(s){if(!employeeRole||passwordRecoveryActive||(s==='authorizedSignature'&&employeeRole!=='admin'))return;const hash=({jobs:'#jobs',authorizedSignature:'#authorized-signature'})[s]||'';window.history.replaceState({},'',window.location.pathname+window.location.search+hash);['home','editor','remoteOptions','review','jobs','done','authorizedSignature','informationSheet'].forEach(id=>$(id).classList.toggle('hidden',id!==s));if(s==='jobs'){renderJobs();void renderCloudJobs();void renderCloudDocuments();void renderSignatureRequests();void renderCustomerJobs();}window.scrollTo(0,0)}function newJob(){cloudJobId=null;currentId=null;completed=null;latestUploadedDocumentId=null;signatures={};fields.forEach(k=>$(k).value=k==='formType'?'auth':'');$('editorTitle').textContent='Create New Job';show('editor')}function collect(){fields.forEach(k=>current[k]=$(k).value.trim());return current}function openRemoteOptions(){collect();if(!current.customer||!current.address){alert('Enter a customer name and property address first.');return;}$('remoteCustomerSummary').textContent=current.customer+' · '+(current.formType==='completion'?'Job Completion Form':'Work Authorization and Assignment of Claim');$('remoteEmailStatus').textContent='';show('remoteOptions')}async function sendRemoteSignatureRequest(){
   const status=$('remoteEmailStatus'),button=$('sendRemoteEmailButton');
   const email=$('remoteCustomerEmail').value.trim();
   if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){status.textContent='Enter a valid email address.';return;}
@@ -533,49 +533,93 @@ async function saveNewPassword(){
   finally{button.disabled=false;}
 }
 
+let authRevision=0;
+let employeeId=null;
+function lockEmployeeViews(){
+  employeeId=null;
+  employeeRole=null;
+  cloudJobId=null;
+  $('authorizedSignatureNav').classList.add('hidden');
+  $('appShell').classList.add('hidden');
+  $('sessionBar').classList.add('hidden');
+}
+function openEmployeeRoute(){
+  if(!employeeRole||passwordRecoveryActive)return;
+  if(window.location.hash==='#jobs'){
+    show('jobs');
+  }else if(window.location.hash==='#authorized-signature'&&employeeRole==='admin'){
+    void openAuthorizedSignature();
+  }else{
+    show('home');
+  }
+}
+window.addEventListener('hashchange',openEmployeeRoute);
+
 async function initializeAuth(){
-  const msg=$('loginMessage');
+  const message=$('loginMessage');
   try {
     const response=await fetch('/api/config',{cache:'no-store'});
-    if(!response.ok) throw new Error('Configuration endpoint unavailable (HTTP '+response.status+').');
+    if(!response.ok)throw new Error('Configuration endpoint unavailable (HTTP '+response.status+').');
     const config=await response.json();
-    if(!config.supabaseUrl||!config.supabasePublishableKey) throw new Error('Supabase environment variables are missing in Vercel.');
-    if(!window.supabase?.createClient) throw new Error('Supabase JavaScript library did not load.');
+    if(!config.supabaseUrl||!config.supabasePublishableKey)throw new Error('Supabase environment variables are missing in Vercel.');
+    if(!window.supabase?.createClient)throw new Error('Supabase JavaScript library did not load.');
     sb=window.supabase.createClient(config.supabaseUrl,config.supabasePublishableKey);
-    const {data:{session},error}=await sb.auth.getSession();
-    if(error) throw error;
-     // Recovery links may be processed asynchronously by Supabase after page load.
-     // Listen for PASSWORD_RECOVERY rather than treating the link as a normal login.
-    sb.auth.onAuthStateChange((event,nextSession)=>{
-       if(event==='PASSWORD_RECOVERY'){
-         showPasswordSetup();
-         return;
-       }
-       if(passwordRecoveryActive)return;
-       void setSession(nextSession);
-     });
-     if(window.location.hash.includes('type=recovery') || new URLSearchParams(window.location.search).get('type')==='recovery'){
-       if(session)showPasswordSetup();
-       else await setSession(session);
-     }else{
-       await setSession(session);
-     }
-  }catch(e){msg.textContent='Setup issue: '+e.message;}
+    sb.auth.onAuthStateChange((event,session)=>{
+      if(event==='PASSWORD_RECOVERY'){
+        ++authRevision;
+        lockEmployeeViews();
+        if(!passwordRecoveryActive)showPasswordSetup();
+        return;
+      }
+      if(event==='SIGNED_OUT'){
+        ++authRevision;
+        lockEmployeeViews();
+        showLoginScreen();
+        return;
+      }
+      if(passwordRecoveryActive)return;
+      const revision=++authRevision;
+      // Supabase client calls must run outside the auth event callback.
+      setTimeout(()=>void setSession(session,revision),0);
+    });
+  }catch(error){message.textContent='Setup issue: '+error.message;}
 }
-async function setSession(session){
-   if(passwordRecoveryActive)return;
-  if(!session){$('authorizedSignatureNav').classList.add('hidden');employeeRole=null;cloudJobId=null;$('login').classList.remove('hidden');$('appShell').classList.add('hidden');$('sessionBar').classList.add('hidden');return;}
-  // Require a matching employee profile before displaying the app.
-  const {data:profile,error}=await sb.from('profiles').select('role,full_name').eq('id',session.user.id).single();
-  if(error||!profile||!['admin','office','technician'].includes(profile.role)){
-    $('loginMessage').textContent='Your account does not have an authorized NHE employee profile.';$('authorizedSignatureNav').classList.add('hidden');
-    $('login').classList.remove('hidden');$('appShell').classList.add('hidden');$('sessionBar').classList.add('hidden');return;
+async function setSession(session,revision){
+  if(revision!==authRevision||passwordRecoveryActive)return;
+  if(!session){
+    lockEmployeeViews();
+    return;
   }
-  const wasAlreadySignedIn = !$('appShell').classList.contains('hidden');
-  employeeRole=profile.role;
-  $('signedInAs').textContent=(profile.full_name||session.user.email)+' · '+profile.role;$('authorizedSignatureNav').classList.toggle('hidden',profile.role!=='admin');
-  $('login').classList.add('hidden');$('appShell').classList.remove('hidden');$('sessionBar').classList.remove('hidden');
-  if (!wasAlreadySignedIn) show('home');
+
+  try{
+    const {data:{user},error:authError}=await sb.auth.getUser(session.access_token);
+    if(revision!==authRevision)return;
+    if(authError||!user||user.is_anonymous)throw new Error('Your employee session could not be verified. Please sign in again.');
+    const {data:profile,error}=await sb.from('profiles').select('role,full_name').eq('id',user.id).single();
+    if(revision!==authRevision)return;
+    if(error||!['admin','office','technician'].includes(profile?.role)){
+      throw new Error('Your account does not have an authorized NHE employee profile.');
+    }
+
+    const wasAlreadySignedIn=employeeId===user.id;
+    if(!wasAlreadySignedIn)cloudJobId=null;
+    employeeId=user.id;
+    employeeRole=profile.role;
+    $('signedInAs').textContent=(profile.full_name||user.email)+' · '+profile.role;
+    $('authorizedSignatureNav').classList.toggle('hidden',profile.role!=='admin');
+    $('login').classList.add('hidden');
+    $('passwordHelp').classList.add('hidden');
+    $('appShell').classList.remove('hidden');
+    $('sessionBar').classList.remove('hidden');
+    if(!wasAlreadySignedIn||(window.location.hash==='#authorized-signature'&&profile.role!=='admin')){
+      openEmployeeRoute();
+    }
+  }catch(error){
+    if(revision!==authRevision)return;
+    lockEmployeeViews();
+    showLoginScreen();
+    $('loginMessage').textContent=error.message;
+  }
 }
 async function signIn(){
   if(!sb){$('loginMessage').textContent='Connection is not ready. Check the setup message.';return;}
@@ -585,7 +629,15 @@ async function signIn(){
     if(error)throw error;$('loginPassword').value='';$('loginMessage').textContent='';
   }catch(e){$('loginMessage').textContent=e.message}finally{button.disabled=false}
 }
-async function signOut(){if(sb){await sb.auth.signOut()}$('loginPassword').value='';}
+async function signOut(){
+  if(!sb)return;
+  const {error}=await sb.auth.signOut({scope:'local'});
+  if(error){
+    alert('Unable to sign out: '+error.message);
+    return;
+  }
+  $('loginPassword').value='';
+}
 $('loginPassword').addEventListener('keydown',e=>{if(e.key==='Enter')signIn()});
 // Administrator-only authorized signature setup. No signature image is stored in browser storage.
 let authorizedInk=false, authorizedCanvasReady=false;
