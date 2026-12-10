@@ -100,6 +100,14 @@ module.exports = async function handler(req, res) {
       });
     }
 
+    const signingHost = process.env.VERCEL_ENV === 'preview'
+      ? process.env.VERCEL_URL
+      : 'nhesignatures.vercel.app';
+
+    if (!signingHost) {
+      return res.status(500).json({ error: 'Preview signing URL unavailable' });
+    }
+
     const rawToken = crypto.randomBytes(32).toString('hex');
 
     const tokenHash = crypto
@@ -160,10 +168,7 @@ module.exports = async function handler(req, res) {
       });
     }
 
-    // Always use the approved NHE production domain.
-    const link =
-      'https://nhesignatures.vercel.app/sign.html?token=' +
-      rawToken;
+    const link = `https://${signingHost}/sign.html?token=${rawToken}`;
 
     const formName = formType === 'auth'
       ? 'Work Authorization and Assignment of Claim'
