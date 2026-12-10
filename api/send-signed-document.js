@@ -38,7 +38,7 @@ module.exports = async function handler(req, res) {
       from:'NHE Signatures <signatures@nheservices.com>',
       to:['avery@nheservices.com','stephen@nheservices.com'],
       subject:'NHE Signed Form - '+clean(doc.customer_name || 'Customer'),
-      text:'A signed NHE test document was saved.\n\nCustomer: '+clean(doc.customer_name)+'\nDocument: '+clean(doc.form_name)+'\n\nAttached is the signed PDF.\n\nNHE Signatures (test system)',
+      text:'A signed NHE document was saved.\n\nCustomer: '+clean(doc.customer_name)+'\nDocument: '+clean(doc.form_name)+'\n\nAttached is the signed PDF.\n\nNHE Signatures',
       attachments:[{filename,content:bytes.toString('base64')}]
     };
     const mailResp = await fetch('https://api.resend.com/emails',{method:'POST',headers:{'Authorization':'Bearer '+resendKey,'Content-Type':'application/json'},body:JSON.stringify(payload)});
